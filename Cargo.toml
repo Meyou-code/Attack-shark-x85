@@ -1,0 +1,45 @@
+[package]
+name = "x85"
+version = "1.4.0"
+edition = "2021"
+license = "MIT"
+description = "Configurateur léger pour le clavier Attack Shark X85 (SONIX), en 2.4G et en câble"
+
+[dependencies]
+hidapi = { version = "2.6", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Rendu logiciel : pas de pilote graphique chargé, donc très peu de RAM.
+[dependencies.slint]
+version = "1.19"
+default-features = false
+features = ["std", "compat-1-2", "backend-winit", "renderer-software", "unstable-winit-030"]
+
+[target.'cfg(windows)'.dependencies.hidapi]
+version = "2.6"
+default-features = false
+features = ["windows-native"]
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",
+]
+
+[target.'cfg(target_os = "linux")'.dependencies.hidapi]
+version = "2.6"
+default-features = false
+features = ["linux-native-basic-udev"]
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

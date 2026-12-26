@@ -1,0 +1,776 @@
+import { Theme, Label, Title, Button, Tab, Slider, Toggle, Field, ColorPicker, LinkMode, Focus } from "widgets.slint";
+export { Focus }
+
+export struct KeyView {
+    x: float, y: float, w: float,
+    legend: string,
+    remap: string,
+    color: color,
+    selected: bool,
+    held: bool,
+    seen: bool,
+}
+export struct Choice { id: int, name: string, active: bool }
+export struct Stat { name: string, value: string }
+export struct StepView { text: string, down: bool, wait: string }
+
+/// Tout ce que l'interface échange avec le code Rust.
+export global App {
+    /// 0 éclairage, 1 touches, 2 macros, 3 réglages, 4 test.
+    in-out property <int> tab;
+    callback tab-opened(int);
+    in property <bool> battery-low;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    callback undo();
+    callback redo();
+
+    in property <string> test-count;
+    in property <[Stat]> test-stats;
+    in property <string> test-warning;
+    /// 0 arrêté, 1 attendre, 2 appuyer.
+    in property <int> reaction-phase;
+    in property <string> reaction-title;
+    in property <string> reaction-detail;
+    in property <[string]> reaction-times;
+    in property <string> reaction-history;
+    in property <bool> latency-busy;
+    in property <[Stat]> latency-stats;
+    in property <string> latency-note;
+    callback reset-test();
+    callback start-reaction();
+    callback stop-reaction();
+    callback measure-latency();
+
+    /// Vide quand le mode suffit à tout dire.
+    in property <string> link: "Recherche…";
+    in property <int> link-mode;
+    /// Aide affichée quand le clavier n'est pas détecté.
+    in-out property <bool> help-open;
+    in property <string> help-title;
+    in property <[string]> help-tips;
+    in property <string> battery;
+    in property <string> status;
+    in property <bool> status-warn;
+    in property <bool> busy;
+    in property <bool> pending;
+    in property <[KeyView]> keys;
+    callback send();
+
+    in property <[string]> profiles;
+    in property <int> profile;
+    callback select-profile(int);
+    callback add-profile();
+    callback rename-profile(string);
+    callback delete-profile();
+
+    in property <bool> per-key;
+    in property <[Choice]> effects;
+    in property <[color]> swatches;
+    in property <int> caps;
+    in property <float> hue;
+    in property <float> sat;
+    in property <float> val;
+    in property <color> current;
+    in property <string> hex;
+    in property <bool> rainbow;
+    in property <int> brightness;
+    in property <int> speed;
+    in property <int> direction;
+    callback set-per-key(bool);
+    callback set-effect(int);
+    callback set-hsv(float, float, float);
+    callback set-color(color);
+    callback set-hex(string);
+    callback set-rainbow(bool);
+    callback set-brightness(int);
+    callback set-speed(int);
+    callback set-direction(int);
+    callback paint-zone(int);
+    in property <[Choice]> themes;
+    callback paint-theme(int);
+    callback board-pressed(float, float, bool);
+    callback board-moved(float, float);
+
+    in property <bool> fn-layer;
+    in property <string> selected-name;
+    in property <string> selected-action;
+    in-out property <int> kind;
+    in property <int> mods;
+    in property <[Choice]> choices;
+    in property <bool> capturing;
+    in property <int> macro-mode;
+    in property <int> macro-count;
+    in property <bool> can-assign;
+    in property <int> knob-part: -1;
+    in property <bool> knob-remapped;
+    in property <bool> detecting;
+    in property <string> knob-hint;
+    /// Le geste choisi passe par Windows, pas par le clavier.
+    in property <bool> knob-pc;
+    in property <bool> autostart;
+    callback set-autostart(bool);
+    callback select-knob(int);
+    callback detect-knob();
+    callback skip-step();
+    callback cancel-detection();
+    callback set-layer(bool);
+    callback set-kind(int);
+    callback toggle-mod(int);
+    callback choose(int);
+    callback capture();
+    callback set-macro-mode(int);
+    callback set-macro-count(string);
+
+    in property <[Choice]> macros;
+    in property <bool> has-macro;
+    in property <string> macro-name;
+    in property <[StepView]> steps;
+    in property <bool> recording;
+    in property <string> macro-warning;
+    callback select-macro(int);
+    callback add-macro();
+    callback delete-macro();
+    callback rename-macro(string);
+    callback record();
+    callback add-click(int);
+    callback delete-step(int);
+    callback set-wait(int, string);
+    callback set-all-waits(string);
+    callback clear-steps();
+
+    in property <bool> azerty;
+    in property <bool> no-win;
+    in property <bool> no-alt-f4;
+    in property <bool> no-alt-tab;
+    in property <int> sleep;
+    in property <int> response;
+    callback set-azerty(bool);
+    callback set-lock(int, bool);
+    callback set-sleep(int);
+    callback set-response(int);
+    callback reset-keys();
+    callback open-folder();
+    callback diagnose();
+}
+
+component Board inherits Rectangle {
+    private property <length> u: self.width / 16;
+    height: u * 6.24;
+    for k in App.keys: Rectangle {
+        x: k.x * u + 2px;
+        y: k.y * u + 2px;
+        width: k.w * u - 4px;
+        height: u - 4px;
+        border-radius: 7px;
+        background: App.tab == 0 ? k.color : App.tab == 4 && k.held ? Theme.accent : App.tab == 4 && k.seen ? #3c4a22 : Theme.raised;
+        border-width: k.selected && App.tab == 1 ? 2px : 1px;
+        border-color: k.selected && App.tab == 1 ? Theme.accent : Theme.line;
+        property <bool> bright: (App.tab == 4 && k.held) || (App.tab == 0 && k.color.to-hsv().value > 0.62);
+        Text {
+            y: k.remap != "" && App.tab == 1 ? 8px : (parent.height - self.height) / 2;
+            width: 100%;
+            text: k.legend;
+            horizontal-alignment: center;
+            font-size: k.remap != "" && App.tab == 1 ? 11px : 13px;
+            color: bright ? #000000 : k.remap != "" && App.tab == 1 ? Theme.dim : Theme.text;
+        }
+        if k.remap != "" && App.tab == 1: Text {
+            x: 3px;
+            y: 26px;
+            width: parent.width - 6px;
+            text: k.remap;
+            horizontal-alignment: center;
+            overflow: elide;
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.accent;
+        }
+    }
+    // La molette, à droite de Suppr.
+    Rectangle {
+        x: 15 * u + 4px;
+        y: 4px;
+        width: u - 8px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.raised;
+        border-width: App.tab == 1 && App.knob-part >= 0 ? 2px : 1px;
+        border-color: App.tab == 1 && (App.knob-part >= 0 || App.knob-remapped) ? Theme.accent : Theme.line;
+        Rectangle {
+            y: 7px;
+            width: 3px;
+            height: 12px;
+            border-radius: 1.5px;
+            background: App.tab == 1 && App.knob-remapped ? Theme.accent : Theme.dim;
+        }
+    }
+    ta := TouchArea {
+        enabled: !App.detecting;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                App.board-pressed(self.mouse-x / u, self.mouse-y / u, e.button == PointerEventButton.right);
+            }
+        }
+        moved => { App.board-moved(self.mouse-x / u, self.mouse-y / u); }
+    }
+}
+
+component Panel inherits Rectangle {
+    background: Theme.panel;
+    border-radius: 12px;
+}
+
+/// Grille de choix à colonnes fixes.
+component ChoiceGrid inherits Flickable {
+    in property <[Choice]> model;
+    in property <int> columns: 5;
+    in property <length> cell-height: 32px;
+    callback chosen(int);
+    private property <length> cell: (root.width + 6px) / columns;
+    content-height: Math.ceil(model.length / columns) * (cell-height + 6px);
+    for c[i] in model: Button {
+        x: Math.mod(i, root.columns) * root.cell;
+        y: Math.floor(i / root.columns) * (root.cell-height + 6px);
+        width: root.cell - 6px;
+        height: root.cell-height;
+        pad: 4px;
+        text: c.name;
+        active: c.active;
+        clicked => { root.chosen(c.id); }
+    }
+}
+
+component Lighting inherits HorizontalLayout {
+    spacing: 12px;
+    Panel {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Button { text: "Effets"; active: !App.per-key; clicked => { App.set-per-key(false); } }
+                Button { text: "Touche par touche"; active: App.per-key; clicked => { App.set-per-key(true); } }
+            }
+            if !App.per-key: ChoiceGrid { vertical-stretch: 1; model: App.effects; columns: 5; chosen(i) => { App.set-effect(i); } }
+            if App.per-key: VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+                Label { text: "Clique ou glisse sur le clavier pour peindre. Clic droit pour éteindre une touche."; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for z[i] in ["Tout", "Lettres", "Chiffres", "Rangée F", "ZQSD", "Flèches"]: Button { text: z; pad: 11px; clicked => { App.paint-zone(i); } }
+                    Button { text: "Tout éteindre"; pad: 11px; clicked => { App.paint-zone(-1); } }
+                }
+                Label { text: "Thèmes"; }
+                ChoiceGrid { height: 76px; model: App.themes; columns: 4; chosen(i) => { App.paint-theme(i); } }
+            }
+        }
+    }
+    Panel {
+        width: 440px;
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 18px;
+            VerticalLayout {
+                width: 200px;
+                spacing: 10px;
+                opacity: App.per-key || Math.mod(Math.floor(App.caps / 16), 2) == 1 ? 1 : 0.3;
+                ColorPicker {
+                    vertical-stretch: 1;
+                    hue: App.hue; sat: App.sat; val: App.val;
+                    picked(h, s, v) => { App.set-hsv(h, s, v); }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    for c in App.swatches: Rectangle {
+                        height: 20px;
+                        border-radius: 5px;
+                        background: c;
+                        TouchArea { mouse-cursor: pointer; clicked => { App.set-color(c); } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { width: 32px; border-radius: Theme.radius; background: App.current; }
+                    Field { text: App.hex; accepted(t) => { App.set-hex(t); } }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                alignment: start;
+                Slider { label: "Luminosité"; value: App.brightness; changed-to(v) => { App.set-brightness(v); } }
+                if !App.per-key && Math.mod(Math.floor(App.caps / 2), 2) == 1: Slider {
+                    label: "Vitesse"; value: App.speed; changed-to(v) => { App.set-speed(v); }
+                }
+                if !App.per-key && Math.mod(Math.floor(App.caps / 16), 2) == 1: Toggle {
+                    text: "Arc-en-ciel"; checked: App.rainbow; toggled(v) => { App.set-rainbow(v); }
+                }
+                if !App.per-key && Math.mod(Math.floor(App.caps / 4), 4) != 0: HorizontalLayout {
+                    spacing: 6px;
+                    Button { text: "←"; pad: 6px; active: App.direction == 0; clicked => { App.set-direction(0); } }
+                    Button { text: "→"; pad: 6px; active: App.direction == 1; clicked => { App.set-direction(1); } }
+                    if Math.mod(Math.floor(App.caps / 8), 2) == 1: Button { text: "↑"; pad: 6px; active: App.direction == 2; clicked => { App.set-direction(2); } }
+                    if Math.mod(Math.floor(App.caps / 8), 2) == 1: Button { text: "↓"; pad: 6px; active: App.direction == 3; clicked => { App.set-direction(3); } }
+                }
+            }
+        }
+    }
+}
+
+component Mapping inherits HorizontalLayout {
+    spacing: 12px;
+    private property <[Choice]> kinds: [
+        { id: 0, name: "D'origine" }, { id: 1, name: "Touche" }, { id: 2, name: "Média" },
+        { id: 3, name: "Souris" }, { id: 4, name: "Macro" }, { id: 5, name: "Désactivée" },
+    ];
+    private property <[Choice]> pc-kinds: [
+        { id: 0, name: "D'origine" }, { id: 6, name: "Lumière" }, { id: 1, name: "Touche" },
+        { id: 2, name: "Média" }, { id: 3, name: "Souris" }, { id: 5, name: "Désactivée" },
+    ];
+    Panel {
+        width: 250px;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            alignment: start;
+            Label { text: "Couche"; }
+            HorizontalLayout {
+                spacing: 6px;
+                Button { enabled: !App.detecting; text: "Normale"; active: !App.fn-layer; clicked => { App.set-layer(false); } }
+                Button { enabled: !App.detecting && !App.knob-pc; text: "Avec Fn"; active: App.fn-layer; clicked => { App.set-layer(true); } }
+            }
+            Rectangle { height: 4px; }
+            Label { text: "Touche choisie"; }
+            Text {
+                text: App.selected-name == "" ? "Clique sur une touche" : App.selected-name;
+                color: Theme.text;
+                font-size: App.selected-name == "" ? 14px : 22px;
+                font-weight: 600;
+            }
+            Text { text: App.selected-action; color: Theme.accent; font-size: 13px; wrap: word-wrap; }
+            if App.knob-part >= 0: HorizontalLayout {
+                spacing: 6px;
+                for n[i] in ["⟲", "Appui", "⟳"]: Button {
+                    text: n; pad: 6px; enabled: !App.detecting; active: App.knob-part == i;
+                    clicked => { App.select-knob(i); }
+                }
+            }
+        }
+    }
+    Panel {
+        horizontal-stretch: 1;
+        opacity: App.selected-name == "" ? 0.4 : 1;
+        if App.detecting: VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            alignment: center;
+            Text {
+                text: App.knob-hint;
+                color: Theme.accent;
+                font-size: 16px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Button { text: "Rien ne se passe"; enabled: !App.busy; clicked => { App.skip-step(); } }
+                Button { text: "Annuler"; clicked => { App.cancel-detection(); } }
+            }
+        }
+        if !App.detecting: VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for k in App.knob-pc ? root.pc-kinds : root.kinds: Button {
+                    text: k.name; active: App.kind == k.id; enabled: App.can-assign;
+                    clicked => { App.set-kind(k.id); }
+                }
+            }
+            if App.kind == 1: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Label { text: "Avec"; }
+                for n[i] in ["Ctrl", "Maj", "Alt", "Win"]: Button {
+                    text: n;
+                    active: Math.mod(Math.floor(App.mods / Math.pow(2, i)), 2) == 1;
+                    clicked => { App.toggle-mod(Math.round(Math.pow(2, i))); }
+                }
+                Rectangle { width: 10px; }
+                Button { text: App.capturing ? "Appuie sur une touche…" : "Capturer une touche"; active: App.capturing; clicked => { App.capture(); } }
+            }
+            if App.kind == 4 && App.choices.length > 0: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for n[i] in ["Une fois", "Répéter", "Marche / arrêt", "Tant qu'appuyée"]: Button {
+                    text: n; active: App.macro-mode == i; clicked => { App.set-macro-mode(i); }
+                }
+                if App.macro-mode == 1: Field { width: 64px; align: center; text: App.macro-count; accepted(t) => { App.set-macro-count(t); } }
+                if App.macro-mode == 1: Label { text: "fois"; }
+            }
+            if App.kind == 4 && App.choices.length == 0: Label { text: "Aucune macro pour l'instant : crée-la dans l'onglet Macros."; }
+            if App.kind != 0 && App.kind != 5: ChoiceGrid {
+                vertical-stretch: 1;
+                model: App.choices;
+                columns: App.kind == 1 ? 12 : 5;
+                cell-height: App.kind == 1 ? 26px : 32px;
+                chosen(i) => { App.choose(i); }
+            }
+            if App.knob-pc && App.kind == 0: Text {
+                text: "D'origine, la molette règle la lumière sans rien dire au PC. Pour la remapper :\n1. Maintiens-la enfoncée 3 secondes : elle passe en mode son. Le volume de Windows doit bouger quand tu la tournes.\n2. Choisis une action ci-dessus. « Lumière » lui rend son rôle d'origine.";
+                color: Theme.text;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+            if App.kind == 0 || App.kind == 5: Rectangle { vertical-stretch: 1; }
+            if App.knob-pc: HorizontalLayout {
+                spacing: 12px;
+                Toggle { text: "Lancer la molette avec Windows"; checked: App.autostart; toggled(v) => { App.set-autostart(v); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Chercher dans le clavier"; clicked => { App.detect-knob(); } }
+            }
+        }
+    }
+}
+
+component Macros inherits HorizontalLayout {
+    spacing: 12px;
+    Panel {
+        width: 250px;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Title { text: "Macros"; }
+            ChoiceGrid { vertical-stretch: 1; columns: 1; model: App.macros; chosen(i) => { App.select-macro(i); } }
+            Button { text: "Nouvelle macro"; clicked => { App.add-macro(); } }
+        }
+    }
+    Panel {
+        horizontal-stretch: 1;
+        if !App.has-macro: Label { text: "Crée une macro, enregistre tes touches, puis attribue-la dans l'onglet Touches."; horizontal-alignment: center; }
+        if App.has-macro: VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                Field { horizontal-stretch: 1; text: App.macro-name; accepted(t) => { App.rename-macro(t); } }
+                Button { text: App.recording ? "Arrêter" : "Enregistrer mes touches"; primary: App.recording; clicked => { App.record(); } }
+                Button { text: "Supprimer la macro"; clicked => { App.delete-macro(); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Button { text: "+ Clic gauche"; clicked => { App.add-click(1); } }
+                Button { text: "+ Clic droit"; clicked => { App.add-click(2); } }
+                Button { text: "Vider"; clicked => { App.clear-steps(); } }
+                Rectangle { width: 12px; }
+                Label { text: "Même délai partout (ms)"; }
+                Field { width: 70px; align: center; text: "20"; accepted(t) => { App.set-all-waits(t); } }
+            }
+            if App.recording: Text { text: "Enregistrement en cours : tape ta séquence dans cette fenêtre."; color: Theme.accent; font-size: 13px; }
+            if App.macro-warning != "": Text { text: App.macro-warning; color: Theme.warn; font-size: 13px; }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: App.steps.length * 38px;
+                for s[i] in App.steps: Rectangle {
+                    y: i * 38px;
+                    height: 34px;
+                    border-radius: Theme.radius;
+                    background: Theme.raised;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 1px;
+                        spacing: 10px;
+                        Text { width: 90px; text: s.down ? "↓ appuie" : "↑ relâche"; color: s.down ? Theme.accent : Theme.dim; font-size: 13px; vertical-alignment: center; }
+                        Text { horizontal-stretch: 1; text: s.text; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                        Label { text: "puis attend"; }
+                        VerticalLayout { alignment: center; Field { width: 70px; height: 26px; align: center; text: s.wait; accepted(t) => { App.set-wait(i, t); } } }
+                        Label { text: "ms"; }
+                        VerticalLayout { alignment: center; Button { height: 26px; pad: 10px; text: "✕"; clicked => { App.delete-step(i); } } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Stats inherits VerticalLayout {
+    in property <[Stat]> model;
+    spacing: 7px;
+    for s in model: HorizontalLayout {
+        Label { horizontal-stretch: 1; text: s.name; }
+        Text { text: s.value; color: Theme.text; font-size: 13px; font-weight: 600; }
+    }
+}
+
+component Test inherits HorizontalLayout {
+    spacing: 12px;
+    Panel {
+        width: 330px;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                Title { horizontal-stretch: 1; text: App.test-count; }
+                Button { height: 26px; pad: 10px; text: "Recommencer"; clicked => { App.reset-test(); } }
+            }
+            Stats { model: App.test-stats; }
+            Text {
+                vertical-stretch: 1;
+                text: App.test-warning;
+                color: Theme.warn;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+    Panel {
+        horizontal-stretch: 1;
+        background: App.reaction-phase == 2 ? Theme.accent : Theme.panel;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            alignment: space-between;
+            Text {
+                text: App.reaction-title;
+                color: App.reaction-phase == 2 ? Theme.on-accent : Theme.text;
+                font-size: 24px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: App.reaction-detail;
+                color: App.reaction-phase == 2 ? Theme.on-accent : Theme.dim;
+                font-size: 13px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                for t in App.reaction-times: Rectangle {
+                    width: 62px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: Theme.raised;
+                    Text { text: t; color: Theme.text; font-size: 12px; }
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                if App.reaction-phase == 0: Button { text: "Tester ma réaction"; primary: true; clicked => { App.start-reaction(); } }
+                if App.reaction-phase != 0: Button { text: "Arrêter"; clicked => { App.stop-reaction(); } }
+            }
+            Label { text: App.reaction-history; horizontal-alignment: center; overflow: elide; }
+        }
+    }
+    Panel {
+        width: 270px;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Title { text: "Liaison 2.4G"; }
+            Stats { model: App.latency-stats; }
+            Text { vertical-stretch: 1; text: App.latency-note; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+            Button { text: App.latency-busy ? "Mesure…" : "Mesurer"; enabled: !App.latency-busy; clicked => { App.measure-latency(); } }
+        }
+    }
+}
+
+component Settings inherits HorizontalLayout {
+    spacing: 12px;
+    private property <bool> confirm-reset;
+    Panel {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            alignment: start;
+            Title { text: "Clavier"; }
+            Label { text: "Mise en veille"; }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for n[i] in ["Jamais", "1 min", "5 min", "30 min"]: Button { text: n; active: App.sleep == i; clicked => { App.set-sleep(i); } }
+            }
+            Slider { width: 300px; label: "Temps de réponse (1 = le plus rapide)"; minimum: 1; value: App.response; changed-to(v) => { App.set-response(v); } }
+            Toggle { text: "Bloquer la touche Windows"; checked: App.no-win; toggled(v) => { App.set-lock(0, v); } }
+            Toggle { text: "Bloquer Alt + F4"; checked: App.no-alt-f4; toggled(v) => { App.set-lock(1, v); } }
+            Toggle { text: "Bloquer Alt + Tab"; checked: App.no-alt-tab; toggled(v) => { App.set-lock(2, v); } }
+            Label { text: "Le clavier ne dit pas ses réglages actuels : ils ne changent que si tu les envoies d'ici."; }
+        }
+    }
+    Panel {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            alignment: start;
+            Title { text: "Profil"; }
+            HorizontalLayout {
+                spacing: 8px;
+                Field { horizontal-stretch: 1; text: App.profiles[App.profile]; accepted(t) => { App.rename-profile(t); } }
+                Button { text: "Dupliquer"; clicked => { App.add-profile(); } }
+                Button { text: "Supprimer"; enabled: App.profiles.length > 1; clicked => { App.delete-profile(); } }
+            }
+            Title { text: "Logiciel"; }
+            Label { text: "Disposition de Windows (pour nommer les touches)"; }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Button { text: "AZERTY"; active: App.azerty; clicked => { App.set-azerty(true); } }
+                Button { text: "QWERTY"; active: !App.azerty; clicked => { App.set-azerty(false); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Button { text: "Ouvrir le dossier des profils"; clicked => { App.open-folder(); } }
+                Button { text: "Diagnostic USB"; clicked => { App.diagnose(); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: root.confirm-reset ? "Confirmer : effacer tous les remaps du profil" : "Remettre les touches d'origine";
+                    primary: root.confirm-reset;
+                    clicked => {
+                        if root.confirm-reset { App.reset-keys(); }
+                        root.confirm-reset = !root.confirm-reset;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Par-dessus la fenêtre, tant que le clavier manque et que l'aide n'est pas fermée.
+component NotFound inherits Rectangle {
+    background: #0e0f11d0;
+    TouchArea { }
+    Rectangle {
+        width: 560px;
+        height: box.preferred-height;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.panel;
+        box := VerticalLayout {
+            padding: 28px;
+            spacing: 16px;
+            Text { text: App.help-title; color: Theme.text; font-size: 20px; font-weight: 600; wrap: word-wrap; }
+            for tip[i] in App.help-tips: HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: Theme.raised;
+                        Text { text: i + 1; color: Theme.accent; font-size: 12px; font-weight: 600; }
+                    }
+                }
+                Text { horizontal-stretch: 1; text: tip; color: Theme.text; font-size: 14px; wrap: word-wrap; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Label { horizontal-stretch: 1; text: "Recherche en cours, ce message se fermera tout seul."; }
+                Button { text: "Continuer sans clavier"; clicked => { App.help-open = false; } }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "X85";
+    icon: @image-url("icon.png");
+    preferred-width: 1080px;
+    preferred-height: 760px;
+    min-width: 1000px;
+    min-height: 700px;
+    background: Theme.bg;
+    default-font-size: 13px;
+    default-font-family: "Segoe UI";
+
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        padding: 16px;
+        padding-top: 0;
+        spacing: 12px;
+
+        HorizontalLayout {
+            height: 52px;
+            for t in [
+                { name: "Éclairage", id: 0 }, { name: "Touches", id: 1 }, { name: "Macros", id: 2 },
+                { name: "Test", id: 4 }, { name: "Réglages", id: 3 },
+            ]: Tab {
+                text: t.name;
+                active: App.tab == t.id;
+                clicked => { if !App.detecting { App.tab = t.id; App.tab-opened(t.id); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: 6px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                for p[i] in App.profiles: Button { horizontal-stretch: 0; enabled: !App.detecting; text: p; active: App.profile == i; clicked => { App.select-profile(i); } }
+                Rectangle { width: 10px; }
+                Text {
+                    horizontal-stretch: 0;
+                    text: App.link;
+                    color: Theme.warn;
+                    vertical-alignment: center;
+                    TouchArea { mouse-cursor: pointer; clicked => { App.help-open = true; } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    LinkMode { mode: App.link-mode; }
+                }
+                Text { horizontal-stretch: 0; text: App.battery; color: App.battery-low ? Theme.warn : Theme.dim; vertical-alignment: center; }
+            }
+        }
+
+        if App.tab < 2 || App.tab == 4: HorizontalLayout {
+            alignment: center;
+            Board { width: Math.min(root.width - 32px, (root.height - 380px) / 6.24 * 16); }
+        }
+        if App.tab == 0: Lighting { vertical-stretch: 1; }
+        if App.tab == 1: Mapping { vertical-stretch: 1; }
+        if App.tab == 2: Macros { vertical-stretch: 1; }
+        if App.tab == 3: Settings { vertical-stretch: 1; }
+        if App.tab == 4: Test { vertical-stretch: 1; }
+
+        HorizontalLayout {
+            height: 36px;
+            spacing: 12px;
+            Text {
+                horizontal-stretch: 1;
+                text: App.status;
+                color: App.status-warn ? Theme.warn : Theme.dim;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Button { height: 36px; text: "Annuler"; enabled: App.can-undo; clicked => { App.undo(); } }
+            Button { height: 36px; text: "Rétablir"; enabled: App.can-redo; clicked => { App.redo(); } }
+            Button {
+                height: 36px;
+                pad: 22px;
+                text: App.busy ? "Envoi…" : "Envoyer au clavier";
+                primary: App.pending;
+                enabled: !App.busy && !App.detecting;
+                clicked => { App.send(); }
+            }
+        }
+    }
+    if App.help-open: NotFound { x: 0; y: 0; width: 100%; height: 100%; }
+}
